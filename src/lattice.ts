@@ -29,10 +29,11 @@ export interface Octave {
 }
 
 /**
- * Periods of the covered box's own side, squared.
+ * Periods of viewport **width**.
  *
- * `2.4` is the density the layer has always had at its opening view: the period
- * is about 2.4 viewport widths, so roughly one flake in six is on screen.
+ * `2.4` widths is 0.0.12's own box (1.2 widths either side of the centre), which
+ * is the look the owner tuned; measured at rest in three bands it lands on that
+ * look within a few percent at every zoom.
  */
 const SPREAD = 2.4;
 
@@ -108,9 +109,8 @@ export function octavesFor(
 
   const footWidth = Math.max(footprint.maxX - footprint.minX, Number.EPSILON);
   const footHeight = Math.max(footprint.maxY - footprint.minY, Number.EPSILON);
-  // What one screenful of ground measures, as a side: the density at pitch 0.
-  const spread =
-    SPREAD * Math.sqrt(Math.max(screen.width * screen.height, Number.EPSILON));
+  // A lattice 2.4 viewport widths across: the density 0.0.12 had at rest.
+  const spread = SPREAD * Math.max(screen.width, Number.EPSILON);
 
   // The period has to reach the *covered* box, not just the footprint, or the far
   // edge of a pitched view (which the box extends past) is bare.
