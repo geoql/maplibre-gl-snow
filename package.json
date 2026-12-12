@@ -59,7 +59,8 @@
     "deploy": "pnpm --filter ./example run deploy",
     "publish:npm": "npm publish --access public",
     "publish:jsr": "pnpm dlx jsr publish",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "gate": "bash scripts/gate.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
