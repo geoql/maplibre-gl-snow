@@ -13,7 +13,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['example/tests/**/*.test.ts'],
+    include: ['example/tests/**/*.test.ts', 'tests/unit/**/*.test.ts'],
   },
   lint: {
     plugins: ['typescript', 'import'],

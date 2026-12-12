@@ -58,12 +58,14 @@
     "demo:build": "pnpm --filter ./example run build",
     "deploy": "pnpm --filter ./example run deploy",
     "publish:npm": "npm publish --access public",
-    "publish:jsr": "pnpm dlx jsr publish"
+    "publish:jsr": "pnpm dlx jsr publish",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "@commitlint/types": "^21.2.3",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.5",
     "husky": "^9.1.7",
     "is-ci": "^4.1.0",

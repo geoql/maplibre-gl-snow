@@ -106,11 +106,12 @@ The layer implements MapLibre's `CustomLayerInterface` with a two-canvas archite
 
 1. **WebGPU overlay** — Three.js `WebGPURenderer` on a separate `<canvas>` positioned absolutely over the MapLibre canvas. `pointer-events: none` ensures clicks pass through to the map.
 2. **TSL compute shaders** — 2k–20k particles stored in GPU `instancedArray` buffers. Compute shaders handle:
-   - `computeInit` — spawns particles in a zoom-adaptive volume centered on the viewport
-   - `computeUpdate` — applies gravity, wind drift, and respawns particles that fall below ground
-3. **Georeferenced particles** — positions stored as `(mercX, mercY, mercAlt)` in Mercator [0,1] space. Spawn volume adapts to zoom level so snow always fills the viewport.
+   - `computeInit` — spawns particles in the box the screen shows
+   - `computeUpdate` — applies gravity, wind drift, and respawns particles that fall below ground or blow out of the box
+   - `computeRefit` — carries the whole cloud onto the view's new box in the frame the camera moves
+3. **Georeferenced particles** — positions stored as `(mercX, mercY, mercAlt)` in Mercator [0,1] space. The spawn box is the ground the canvas shows, found by unprojecting the screen, so it follows a zoom, a pan, a pitch, a bearing, a resize and a change of projection, and the density on screen stays the same at every zoom. A moving camera rescales the cloud onto the new box rather than seeding a new one, so nothing pops.
 4. **Camera sync** — uses MapLibre's projection matrix directly. A `PerspectiveCamera` with `updateProjectionMatrix` no-op'd prevents Three.js from overwriting the matrix.
-5. **Animation** — MapLibre drives the frame loop via `triggerRepaint()`, calling our `render()` callback which runs compute + render each frame.
+5. **Animation** — MapLibre drives the frame loop via `triggerRepaint()`, calling our `render()` callback which runs compute + render each frame. While the WebGPU device is coming up, `render()` keeps asking for frames, so the layer draws on a map that is standing still.
 
 ## Browser Support
 
