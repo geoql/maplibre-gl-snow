@@ -1,3 +1,4 @@
+/// <reference path="../globals.d.ts" />
 /**
  * A bare map for the browser tests: a black background layer, no controls, no
  * basemap. Every light pixel on the canvas is then a snowflake, which is what
@@ -56,17 +57,22 @@ const map = new maplibregl.Map({
     : {}),
 });
 
-const layer = new MaplibreSnowLayer({
-  density: number('density', 0.5),
-  intensity: number('intensity', 0.5),
-  flakeSize: number('flakeSize', 4),
-  opacity: 1,
-  direction: [number('azimuth', 0), number('speed', 50)],
-  fog: false,
-  ...(params.get('altitude') === null
-    ? {}
-    : { altitude: number('altitude', 1) }),
-});
+// `defaults=1` is the library's own look, nothing overridden: the density and
+// band measurements are compared against 0.0.12 that way.
+const layer =
+  params.get('defaults') === '1'
+    ? new MaplibreSnowLayer()
+    : new MaplibreSnowLayer({
+        density: number('density', 0.5),
+        intensity: number('intensity', 0.5),
+        flakeSize: number('flakeSize', 4),
+        opacity: 1,
+        direction: [number('azimuth', 0), number('speed', 50)],
+        fog: false,
+        ...(params.get('altitude') === null
+          ? {}
+          : { altitude: number('altitude', 1) }),
+      });
 
 /** Pin a dot to a place on the ground, on every move. */
 function magicallyAttachPin(pin: HTMLDivElement): void {

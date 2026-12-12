@@ -1,3 +1,4 @@
+/// <reference path="../env.d.ts" />
 import { expect, test, type Page } from '@playwright/test';
 
 const FIXTURE = '/tests/fixtures/index.html';

@@ -17,6 +17,7 @@ import {
   dot,
   instanceIndex,
   instancedArray,
+  mix,
   mod,
   positionLocal,
   uniform,
@@ -50,6 +51,11 @@ export class SnowGPU {
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
 
+  /**
+   * How many flakes are drawn. The seed buffer always holds the maximum, so a
+   * density change moves nothing: the surviving flakes keep their index and their
+   * world position, and only the number drawn changes.
+   */
   private particleCount = DEFAULT_PARTICLE_COUNT;
   private computeInit: ReturnType<ReturnType<typeof Fn>['compute']> | null =
     null;
@@ -65,10 +71,21 @@ export class SnowGPU {
   private uViewportW = uniform(1.0);
   private uViewportH = uniform(1.0);
   private uFogOpacity = uniform(0.08);
+  /**
+   * How much farther a flake is than the ground under the middle of the screen.
+   *
+   * A volume that reaches the horizon puts more flakes on every pixel there: at a
+   * pitch the far ground is compressed into a thin band and the lattice stacks up
+   * in it. Reducing size and opacity with that ratio is what a real volume does
+   * (more air between you and it) and what keeps the band off the horizon.
+   */
+  private uCentreDepth = uniform(1.0);
 
   // Carried between frames: wind is integrated in world units, so a zoom does
   // not change how far the flakes have already blown.
   private baseOpacity = 0.8;
+  /** The world point at the middle of the screen, and its clip-space depth. */
+  private centre = { x: 0.5, y: 0.5 };
   /** How high the flakes are, as a share of the octave's own fall height. */
   private altitudeScale = 1;
   private driftX = 0;
@@ -131,11 +148,10 @@ export class SnowGPU {
   private _buildParticleSystem(): void {
     if (!this.renderer || !this.scene) return;
 
-    const N = this.particleCount;
-
     // The seed is all a flake needs: a place in its cell, a height, and a speed
-    // multiplier. It never changes after this one pass.
-    const seeds = instancedArray(N, 'vec4');
+    // multiplier. It never changes after this one pass, and a density change never
+    // re-runs it.
+    const seeds = instancedArray(MAX_PARTICLE_COUNT, 'vec4');
     const salt = () => uint(Math.floor(Math.random() * 0xffffff));
 
     const initFn = Fn(() => {
@@ -146,7 +162,7 @@ export class SnowGPU {
       seed.w = hash(instanceIndex.add(salt()));
     });
 
-    this.computeInit = initFn().compute(N);
+    this.computeInit = initFn().compute(MAX_PARTICLE_COUNT);
 
     this.geometry = new THREE.PlaneGeometry(2, 2);
     this.flakes = [this._buildOctave(seeds), this._buildOctave(seeds)];
@@ -177,6 +193,7 @@ export class SnowGPU {
     const uBoxMin = this.uBoxMin;
     const uDrift = this.uDrift;
     const uRadiusPx = this.uRadiusPx;
+    const uCentreDepth = this.uCentreDepth;
     const uColor = this.uColor;
     const uMainMatrix = this.uMainMatrix;
     const uViewportW = this.uViewportW;
@@ -206,8 +223,13 @@ export class SnowGPU {
     const w = clipCenter.w;
     const localX = dot(positionLocal, vec3(1, 0, 0));
     const localY = dot(positionLocal, vec3(0, 1, 0));
-    const rNDC_x = uRadiusPx.mul(float(2.0)).div(uViewportW);
-    const rNDC_y = uRadiusPx.mul(float(2.0)).div(uViewportH);
+    // Far flakes are drawn smaller: a flake at the horizon is only as wide as the
+    // ground there, which is a fraction of the screen it would take in front.
+    // The flake's own depth over the centre's: nearer than the middle it is 1.
+    const depth = uCentreDepth.div(clipCenter.w).saturate();
+    const radius = uRadiusPx.mul(depth);
+    const rNDC_x = radius.mul(float(2.0)).div(uViewportW);
+    const rNDC_y = radius.mul(float(2.0)).div(uViewportH);
     const ndcX = clipCenter.x.div(w).add(localX.mul(rNDC_x));
     const ndcY = clipCenter.y.div(w).add(localY.mul(rNDC_y));
     const ndcZ = clipCenter.z.div(w);
@@ -218,7 +240,12 @@ export class SnowGPU {
     const mask = float(1.0).sub(smoothstep(float(0.42), float(0.5), dist));
     const ndotl = float(1.0).sub(smoothstep(float(0.0), float(0.5), dist));
     const brightness = float(0.3).add(ndotl.mul(float(0.7)));
-    material.colorNode = vec4(uColor.mul(brightness), mask.mul(uOpacity));
+    // ... and fainter, for the air in between.
+    const near = mix(float(0.6), float(1.0), depth);
+    material.colorNode = vec4(
+      uColor.mul(brightness),
+      mask.mul(uOpacity).mul(near),
+    );
 
     const mesh = new THREE.Mesh(this.geometry as THREE.PlaneGeometry, material);
     mesh.count = this.particleCount;
@@ -273,6 +300,15 @@ export class SnowGPU {
     this.uViewportW.value = cssWidth;
     this.uViewportH.value = cssHeight;
 
+    // Depth of the ground under the middle of the screen, from the same matrix
+    // the flakes are projected with: the fourth row of the matrix times the point.
+    const m = this.uMainMatrix.value.elements;
+    const centreW =
+      (m[3] ?? 0) * this.centre.x + (m[7] ?? 0) * this.centre.y + (m[15] ?? 0);
+    if (Number.isFinite(centreW) && centreW !== 0) {
+      this.uCentreDepth.value = Math.abs(centreW);
+    }
+
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -302,6 +338,10 @@ export class SnowGPU {
   ): void {
     const box = growBox(footprint);
     this.uBoxMin.value.set(box.minX, box.minY);
+    this.centre = {
+      x: (box.minX + box.maxX) / 2,
+      y: (box.minY + box.maxY) / 2,
+    };
     this.octaves = octavesFor(zoom, footprint, screen);
     const octaves = [this.octaves.lower, this.octaves.upper];
     for (const [index, draw] of this.flakes.entries()) {
@@ -363,20 +403,9 @@ export class SnowGPU {
     );
     if (newCount === this.particleCount) return;
     this.particleCount = newCount;
-    this._rebuildParticles();
-  }
-
-  private _rebuildParticles(): void {
-    if (!this.scene) return;
-    for (const draw of this.flakes) {
-      this.scene.remove(draw.mesh);
-      (draw.mesh.material as THREE.Material).dispose();
-    }
-    this.flakes = [];
-    this.geometry?.dispose();
-    this.geometry = null;
-    this._initRan = false;
-    this._buildParticleSystem();
+    // Draw fewer of the same flakes. Rebuilding here would hand every flake a new
+    // seed, and a flake that moves when the density changes is not in the world.
+    for (const draw of this.flakes) draw.mesh.count = newCount;
   }
 
   setOpacity(value: number): void {
