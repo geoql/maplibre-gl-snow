@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.15](https://github.com/geoql/maplibre-gl-snow/compare/v0.0.14...v0.0.15) (2026-12-12)
+
+
+### Bug Fixes
+
+* **layer:** keep 0.0.12's density, and let setDensity move nothing (demo evidence pending) ([40912a0](https://github.com/geoql/maplibre-gl-snow/commit/40912a0e2926f1c53dcc6bd95427b56c78a6cdd5))
+
 ## [0.0.14](https://github.com/geoql/maplibre-gl-snow/compare/v0.0.13...v0.0.14) (2026-12-12)
 
 
