@@ -123,15 +123,6 @@ async function jumpTo(
   await page.waitForTimeout(1200);
 }
 
-declare global {
-  interface Window {
-    __snow?: {
-      map: import('maplibre-gl').Map;
-      layer: import('../../src/index').MaplibreSnowLayer;
-    };
-  }
-}
-
 test('draws over a map that is not moving', async ({ page }) => {
   // The device comes up asynchronously, and MapLibre stops drawing when nothing
   // moves: a layer that waits for the next unrelated repaint can stand there

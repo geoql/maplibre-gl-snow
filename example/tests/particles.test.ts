@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vite-plus/test';
 import { PARTICLES, particleCount } from '../app/data/site';
 
 const source = readFileSync(
-  new URL('../../src/index.ts', import.meta.url),
+  new URL('../../src/gpu.ts', import.meta.url),
   'utf8',
 );
 
 function constant(name: string): number {
   const match = source.match(new RegExp(`const ${name} = ([\\d_]+);`));
-  if (!match?.[1]) throw new Error(`${name} not found in src/index.ts`);
+  if (!match?.[1]) throw new Error(`${name} not found in src/gpu.ts`);
   return Number(match[1].replaceAll('_', ''));
 }
 

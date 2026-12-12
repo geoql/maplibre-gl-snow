@@ -20,38 +20,11 @@ export interface SnowVolume {
   readonly altSpan: number;
 }
 
-/**
- * The affine map that carries one box onto another:
- * `p' = p * scale + offset`, applied to `x` and `y`, and `z * scaleZ` to the
- * altitude. It is a pure rescale, not a reseed, so a particle keeps its place in
- * the cloud and the change is continuous: no flake jumps, nothing pops.
- */
-export interface VolumeFit {
-  readonly scaleX: number;
-  readonly scaleY: number;
-  readonly scaleZ: number;
-  readonly offsetX: number;
-  readonly offsetY: number;
-}
-
 /** The part of the map this module needs: enough to convert pixels to places. */
 export interface VolumeViewport {
   project(lngLat: [number, number]): { x: number; y: number };
   unproject(point: [number, number]): { lng: number; lat: number };
 }
-
-/**
- * The area a cloud always spreads over, in square viewport widths.
- *
- * This is the square the layer used to seed: `1.2 × width` either side of the
- * centre, so `2.4 × width` across. Keeping the area, rather than the box,
- * means the flakes stay as far apart as they were on the view the layer was
- * tuned against, while the box follows whatever the view is now.
- */
-const CLOUD_AREA = 2.4 * 2.4;
-
-/** The view's footprint is grown by at least this much on each side. */
-const MIN_COVER = 1.05;
 
 /** A pixel this far from where it was projected is not a place on the map. */
 const ROUND_TRIP_PX = 2;
@@ -80,37 +53,6 @@ export function lngLatToMercator(
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
-}
-
-/** How wide the box is, guarded against the degenerate box. */
-function widthOf(volume: SnowVolume): number {
-  return Math.max(volume.maxX - volume.minX, Number.EPSILON);
-}
-
-/** How tall the box is, guarded against the degenerate box. */
-function heightOf(volume: SnowVolume): number {
-  return Math.max(volume.maxY - volume.minY, Number.EPSILON);
-}
-
-/**
- * The map that carries `from` onto `to`.
- *
- * Reading it out: the low corner goes to the low corner, the high corner goes to
- * the high corner, so `from.minX * scaleX + offsetX === to.minX` and the same at
- * the top. Every flake in between keeps its relative place.
- */
-export function fitVolume(from: SnowVolume, to: SnowVolume): VolumeFit {
-  const scaleX = widthOf(to) / widthOf(from);
-  const scaleY = heightOf(to) / heightOf(from);
-  const scaleZ =
-    (to.altSpan || Number.EPSILON) / (from.altSpan || Number.EPSILON);
-  return {
-    scaleX,
-    scaleY,
-    scaleZ,
-    offsetX: to.minX - from.minX * scaleX,
-    offsetY: to.minY - from.minY * scaleY,
-  };
 }
 
 /**
@@ -172,10 +114,10 @@ export function visibleVolume(
     const halfX = (width / 2) * mercPerPixel;
     const halfY = (height / 2) * mercPerPixel;
     return {
-      minX: centreMerc.x - halfX,
-      maxX: centreMerc.x + halfX,
-      minY: centreMerc.y - halfY,
-      maxY: centreMerc.y + halfY,
+      minX: clamp01(centreMerc.x - halfX),
+      maxX: clamp01(centreMerc.x + halfX),
+      minY: clamp01(centreMerc.y - halfY),
+      maxY: clamp01(centreMerc.y + halfY),
       altSpan: Math.min(halfX, halfY) * 0.5,
     };
   }
@@ -185,44 +127,13 @@ export function visibleVolume(
   minY = clamp01(minY);
   maxY = clamp01(maxY);
 
-  const footX = Math.max(maxX - minX, Number.EPSILON);
-  const footY = Math.max(maxY - minY, Number.EPSILON);
-  const centreX = (minX + maxX) / 2;
-  const centreY = (minY + maxY) / 2;
-
-  // The box keeps the cloud's areal density: the same flakes over the same
-  // amount of world, spread over the view instead of a square beside it.
-  const targetArea = CLOUD_AREA * (width * mercPerPixel) ** 2;
-  const grow = Math.max(MIN_COVER, Math.sqrt(targetArea / (footX * footY)));
-
-  let halfX = (footX / 2) * grow;
-  let halfY = (footY / 2) * grow;
-
-  // A box wider than the world is drawn from the whole world: clamping one side
-  // alone would push the cloud off centre, so take the middle either way.
-  const clampedHalfX = Math.min(halfX, 0.5);
-  const clampedHalfY = Math.min(halfY, 0.5);
-  halfX = clampedHalfX;
-  halfY = clampedHalfY;
-  const lowX = Math.max(0, Math.min(1 - 2 * halfX, centreX - halfX));
-  const lowY = Math.max(0, Math.min(1 - 2 * halfY, centreY - halfY));
-
+  // The footprint itself. Growing it belongs to the caller (see `growBox`): the
+  // period and the fall height are sized from the ground the screen really shows.
   return {
-    minX: lowX,
-    maxX: lowX + 2 * halfX,
-    minY: lowY,
-    maxY: lowY + 2 * halfY,
-    altSpan: Math.min(halfX, halfY) * 0.5,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    altSpan: Math.min((maxX - minX) / 2, (maxY - minY) / 2) * 0.5,
   };
-}
-
-/** Whether two boxes are the same, to the bit: the camera has not moved. */
-export function sameVolume(a: SnowVolume, b: SnowVolume): boolean {
-  return (
-    a.minX === b.minX &&
-    a.minY === b.minY &&
-    a.maxX === b.maxX &&
-    a.maxY === b.maxY &&
-    a.altSpan === b.altSpan
-  );
 }

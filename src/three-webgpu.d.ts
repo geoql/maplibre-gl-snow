@@ -178,6 +178,8 @@ declare module 'three/tsl' {
     t: TslNode | number,
   ): TslNode;
   export function or(a: TslNode, b: TslNode): TslNode;
+  /** `a` modulo `b`, floored: the sign follows the divisor, as the shader's own. */
+  export function mod(a: TslNode | number, b: TslNode | number): TslNode;
   export function color(hex: number): TslNode;
   export const screenUV: TslNode;
   export function uv(): TslNode;
