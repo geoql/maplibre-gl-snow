@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.0.14](https://github.com/geoql/maplibre-gl-snow/compare/v0.0.13...v0.0.14) (2026-12-12)
+
+
+### Bug Fixes
+
+* **layer:** pin the flakes to the world instead of the screen ([453614b](https://github.com/geoql/maplibre-gl-snow/commit/453614babe46807b479f034e5dd43d24ccff16a2))
+* **layer:** pin the flakes to the world, not to the screen ([75da949](https://github.com/geoql/maplibre-gl-snow/commit/75da9492b83d8995fdea63545b95895b24a3fe40))
+
+
+### Miscellaneous
+
+* keep playwright artifacts out of git and the format gate ([5d3a5f9](https://github.com/geoql/maplibre-gl-snow/commit/5d3a5f98768fcc445c7c88756ea17e983481bcaf))
+* keep playwright artifacts out of git and the format gate ([bc3a9a1](https://github.com/geoql/maplibre-gl-snow/commit/bc3a9a1d38538b2bed0d4ac06c96f0a181470b59))
+
 ## [0.0.13](https://github.com/geoql/maplibre-gl-snow/compare/v0.0.12...v0.0.13) (2026-12-12)
 
 
