@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.13](https://github.com/geoql/maplibre-gl-snow/compare/v0.0.12...v0.0.13) (2026-12-12)
+
+
+### Bug Fixes
+
+* **particle-layer:** place the cloud for the view it is in ([8edc8ab](https://github.com/geoql/maplibre-gl-snow/commit/8edc8aba1230097e277566eded98111c18d6ed30))
+* **particle-layer:** place the cloud for the view it is in ([5ce9915](https://github.com/geoql/maplibre-gl-snow/commit/5ce991561a638abe20af1d59e56c71b81a328170))
+
 ## [0.0.12](https://github.com/geoql/maplibre-gl-snow/compare/v0.0.11...v0.0.12) (2026-10-28)
 
 
