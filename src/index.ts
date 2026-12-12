@@ -20,6 +20,8 @@ import {
   dot,
   instanceIndex,
   instancedArray,
+  mix,
+  or,
   positionLocal,
   uniform,
   hash,
@@ -30,6 +32,12 @@ import {
   uv,
 } from 'three/tsl';
 import type { CustomRenderMethodInput, Map as MaplibreMap } from 'maplibre-gl';
+import {
+  fitVolume,
+  sameVolume,
+  visibleVolume,
+  type SnowVolume,
+} from './volume';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -63,18 +71,6 @@ const MIN_PARTICLE_COUNT = 2_000;
 const MAX_PARTICLE_COUNT = 20_000;
 
 // ---------------------------------------------------------------------------
-// Mercator helpers (no maplibre-gl import needed)
-// ---------------------------------------------------------------------------
-
-function lngLatToMercator(lng: number, lat: number): { x: number; y: number } {
-  const sinLat = Math.sin((lat * Math.PI) / 180);
-  return {
-    x: (lng + 180) / 360,
-    y: 0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI),
-  };
-}
-
-// ---------------------------------------------------------------------------
 // WebGPU Particle System
 // ---------------------------------------------------------------------------
 
@@ -92,11 +88,21 @@ class SnowGPU {
     null;
   private computeUpdate: ReturnType<ReturnType<typeof Fn>['compute']> | null =
     null;
+  private computeRefit: ReturnType<ReturnType<typeof Fn>['compute']> | null =
+    null;
+
+  // Where the cloud is: the box flakes are born in, and how high it stands.
+  private volume: SnowVolume | null = null;
+  private fitted: SnowVolume | null = null;
 
   // Uniforms (updated every frame from render callback)
-  private uCenter = uniform(new THREE.Vector2(0.5, 0.5));
-  private uHalfSpan = uniform(0.005);
+  private uBoxMin = uniform(new THREE.Vector2(0.4, 0.4));
+  private uBoxMax = uniform(new THREE.Vector2(0.6, 0.6));
   private uAltSpan = uniform(0.0025);
+  // The rescale that carries the cloud from the box it was built in to the box
+  // the view is in now.
+  private uFitScale = uniform(new THREE.Vector3(1, 1, 1));
+  private uFitOffset = uniform(new THREE.Vector2(0, 0));
   private uRadiusPx = uniform(4.0);
   private uFallSpeed = uniform(0.0);
   private uWindX = uniform(0.0);
@@ -175,8 +181,8 @@ class SnowGPU {
     // ----- computeInit -----
     const posBuffer = this.posBuffer;
     const velBuffer = this.velBuffer;
-    const uCenter = this.uCenter;
-    const uHalfSpan = this.uHalfSpan;
+    const uBoxMin = this.uBoxMin;
+    const uBoxMax = this.uBoxMax;
     const uAltSpan = this.uAltSpan;
     const uFallSpeed = this.uFallSpeed;
 
@@ -189,10 +195,9 @@ class SnowGPU {
       const rz = hash(instanceIndex.add(randUint()));
       const rs = hash(instanceIndex.add(randUint()));
 
-      // Spawn in a box centered at uCenter
-      // Spawn in a box centered at uCenter, scattered vertically
-      pos.x = uCenter.x.add(rx.mul(uHalfSpan.mul(2.0)).sub(uHalfSpan));
-      pos.y = uCenter.y.add(ry.mul(uHalfSpan.mul(2.0)).sub(uHalfSpan));
+      // Spawn anywhere in the box the view asks for, scattered vertically
+      pos.x = mix(uBoxMin.x, uBoxMax.x, rx);
+      pos.y = mix(uBoxMin.y, uBoxMax.y, ry);
       pos.z = rz.mul(uAltSpan); // altitude [0, altSpan]
       // vel.z is a per-particle random multiplier [0.5, 1.0].
       // Actual fall delta = uFallSpeed * vel.z, computed live in update shader.
@@ -217,22 +222,46 @@ class SnowGPU {
       pos.y = pos.y.add(uWindY);
       pos.z = pos.z.sub(uFallSpeed.mul(vel.z));
 
-      // Only respawn when particle has fallen below ground (pos.z < 0).
-      // No horizontal OOB check — that caused jitter when uCenter moved each frame.
-      If(pos.z.lessThan(float(0.0)), () => {
+      // A flake is born again once it has fallen to the ground, or once it has
+      // blown out of the box. The horizontal check is against the box, which now
+      // only changes when the view does (and the flakes are rescaled with it), so
+      // it no longer jitters a flake to the middle as the camera drifts.
+      const outside = or(
+        or(
+          or(pos.x.lessThan(uBoxMin.x), uBoxMax.x.lessThan(pos.x)),
+          or(pos.y.lessThan(uBoxMin.y), uBoxMax.y.lessThan(pos.y)),
+        ),
+        pos.z.lessThan(float(0.0)),
+      );
+      If(outside, () => {
         const rx2 = hash(
           instanceIndex.add(uint(Math.floor(Math.random() * 0xffffff))),
         );
         const ry2 = hash(
           instanceIndex.add(uint(Math.floor(Math.random() * 0xffffff))),
         );
-        pos.x = uCenter.x.add(rx2.mul(uHalfSpan.mul(2.0)).sub(uHalfSpan));
-        pos.y = uCenter.y.add(ry2.mul(uHalfSpan.mul(2.0)).sub(uHalfSpan));
+        pos.x = mix(uBoxMin.x, uBoxMax.x, rx2);
+        pos.y = mix(uBoxMin.y, uBoxMax.y, ry2);
         pos.z = uAltSpan; // respawn at top
       });
     });
 
     this.computeUpdate = updateFn().compute(N);
+
+    // ----- computeRefit -----
+    // Carries every flake from the box it was seeded into to the box the view is
+    // in now: one rescale, no reseed, so nothing pops when the view changes.
+    const uFitScale = this.uFitScale;
+    const uFitOffset = this.uFitOffset;
+
+    const refitFn = Fn(() => {
+      const pos = posBuffer.element(instanceIndex);
+      pos.x = pos.x.mul(uFitScale.x).add(uFitOffset.x);
+      pos.y = pos.y.mul(uFitScale.y).add(uFitOffset.y);
+      pos.z = pos.z.mul(uFitScale.z);
+    });
+
+    this.computeRefit = refitFn().compute(N);
 
     // ----- Snow flake mesh -----
     // PlaneGeometry(2, 2): flat XY disc with zero Z-extent.
@@ -348,6 +377,9 @@ class SnowGPU {
     this.uViewportW.value = cssWidth;
     this.uViewportH.value = cssHeight;
 
+    // Fit the cloud to the view before it moves, then move it.
+    this.refit();
+
     // Run compute
     if (this.computeUpdate) {
       this.renderer.compute(this.computeUpdate);
@@ -363,28 +395,49 @@ class SnowGPU {
     if (this._initRan || !this.computeInit || !this.renderer) return;
     this.renderer.compute(this.computeInit);
     this._initRan = true;
+    // The flakes were just seeded into the box the view is in: that is the box
+    // the next fit has to start from.
+    this.fitted = this.volume;
   }
 
   // -------------------------------------------------------------------------
   // Uniform updates (called from MaplibreSnowLayer)
   // -------------------------------------------------------------------------
 
-  updateSpatial(
-    mercX: number,
-    mercY: number,
-    zoom: number,
-    canvasCSSWidth: number,
-  ): void {
-    // Pixels per mercator unit at this zoom
-    const pxToMerc = 1 / (512 * Math.pow(2, zoom));
-    const halfSpan = canvasCSSWidth * pxToMerc * 1.2; // 120% of viewport width
-    const altSpan = halfSpan * 0.5;
+  /**
+   * Tell the cloud what part of the world the screen shows.
+   *
+   * The box is only stored: the flakes themselves are carried over in
+   * {@link refit}, which runs while the frame is being drawn.
+   */
+  updateVolume(volume: SnowVolume): void {
+    if (this.volume && sameVolume(this.volume, volume)) return;
+    this.volume = volume;
+    this.uBoxMin.value.set(volume.minX, volume.minY);
+    this.uBoxMax.value.set(volume.maxX, volume.maxY);
+    this.uAltSpan.value = volume.altSpan;
+  }
 
-    this.uCenter.value.set(mercX, mercY);
-    this.uHalfSpan.value = halfSpan;
-    this.uAltSpan.value = altSpan;
-    // Flake radius: stored separately, updated via setFlakeSize
-    // (radius doesn't change per-frame unless user changes it)
+  /**
+   * Carry every flake from the box it is in to the box the view is in now.
+   *
+   * A flake is only ever born again once it falls or blows out of the box, which
+   * is what let a zoom leave the whole cloud packed into the area the previous
+   * view covered. Rescaling the cloud onto the new box fixes that in the frame
+   * the camera moves, and does it as one continuous transform, so there is no
+   * moment where the screen is repopulated and nothing pops.
+   */
+  private refit(): void {
+    const volume = this.volume;
+    const previous = this.fitted;
+    if (!volume || !previous || !this.computeRefit || !this.renderer) return;
+    if (sameVolume(previous, volume)) return;
+
+    const fit = fitVolume(previous, volume);
+    this.uFitScale.value.set(fit.scaleX, fit.scaleY, fit.scaleZ);
+    this.uFitOffset.value.set(fit.offsetX, fit.offsetY);
+    this.renderer.compute(this.computeRefit);
+    this.fitted = volume;
   }
 
   updateFlakeRadiusPx(flakeSizePx: number): void {
@@ -434,6 +487,7 @@ class SnowGPU {
       (this.snowMesh.material as THREE.Material).dispose();
     }
     this._initRan = false;
+    this.fitted = null;
     this._buildParticleSystem();
     // Re-run init on next frame
   }
@@ -578,6 +632,7 @@ class MaplibreSnowLayer {
       this.gpu!.setOpacity(this._opacity);
       this.gpu!.setFog(this._fog);
       this.gpu!.setFogOpacity(this._fogOpacity);
+      this.map?.triggerRepaint();
     });
   }
 
@@ -585,7 +640,14 @@ class MaplibreSnowLayer {
     _gl: WebGL2RenderingContext | WebGLRenderingContext,
     args: CustomRenderMethodInput,
   ): void {
-    if (!this.gpu?.ready || !this.map) return;
+    if (!this.map) return;
+    if (!this.gpu?.ready) {
+      // The device takes a moment to come up. Keep asking for frames meanwhile:
+      // MapLibre stops drawing when nothing moves, so a layer that waits for the
+      // next unrelated repaint can stay blank over a map that is perfectly still.
+      this.map.triggerRepaint();
+      return;
+    }
     const now = performance.now();
     const dt = now - this._lastFrameTime;
     if (this._lastFrameTime > 0 && dt > 0) {
@@ -595,15 +657,16 @@ class MaplibreSnowLayer {
     this._lastFrameTime = now;
     const fps = Math.max(10, Math.min(120, this._fps));
     const zoom = this.map.getZoom();
-    const center = this.map.getCenter();
-    const cssW = this.map.getContainer().clientWidth;
-    const merc = lngLatToMercator(center.lng, center.lat);
-    this.gpu.updateSpatial(merc.x, merc.y, zoom, cssW);
+    const container = this.map.getContainer();
+    const cssW = container.clientWidth;
+    const cssH = container.clientHeight;
+    // Pixels per mercator unit at this zoom, and the ground the canvas shows.
+    const mercPerPixel = 1 / (512 * Math.pow(2, zoom));
+    this.gpu.updateVolume(visibleVolume(this.map, cssW, cssH, mercPerPixel));
     this.gpu.updateFlakeRadiusPx(this._flakeSize);
     this.gpu.updateWind(this._direction[0], this._direction[1], zoom, fps);
     this.gpu.updateFallSpeed(this._intensity, zoom, fps);
     this.gpu.runInit();
-    const cssH = this.map.getContainer().clientHeight;
     this.gpu.frame(
       new Float32Array(args.defaultProjectionData.mainMatrix),
       cssW,

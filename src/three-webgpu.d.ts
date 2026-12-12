@@ -172,6 +172,12 @@ declare module 'three/tsl' {
   export function uniform(value: number): TslUniform<number>;
   export function hash(seed: TslNode): TslNode;
   export function If(condition: TslNode, thenFn: () => void): void;
+  export function mix(
+    a: TslNode | number,
+    b: TslNode | number,
+    t: TslNode | number,
+  ): TslNode;
+  export function or(a: TslNode, b: TslNode): TslNode;
   export function color(hex: number): TslNode;
   export const screenUV: TslNode;
   export function uv(): TslNode;
