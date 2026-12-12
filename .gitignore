@@ -140,3 +140,7 @@ tmp
 .output
 .wrangler
 .data
+
+# Playwright
+test-results
+playwright-report
